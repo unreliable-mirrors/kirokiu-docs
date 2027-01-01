@@ -14,7 +14,7 @@ person ── dashboard ───────┘
 - **The runner,** `kirokiu run`, asks for a turn, starts the command as its own child, measures it and reports. There is one for each run.
 - **The dashboard** is a web page that the service serves.
 
-All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in `KIROKIU_HOME`: `kirokiu.db`, `logs/<id>.log`, `config.json` and `service.json` (process id, port, version, token).
+All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in `KIROKIU_HOME`: `kirokiu.db`, `logs/<id>.log`, `config.json`, `service.json` (process id, port, version, token), `service.lock`, `service.log` (at most 2 MB with the older part) and `service-error.json` (why the last start failed).
 
 ## Commands
 - `kirokiu run [--long | --alone] [--work N] [--by WHO] <name> -- <command...>`: waits for a turn, runs, and ends with the command's exit code. `--work` is how much there is to do, such as the number of matches: the expected time grows with it.
@@ -37,13 +37,13 @@ There is no command to stop or move somebody else's run: that is for a person, o
 
 - **Windows:** the runner puts itself in a Job Object that ends its processes when it closes, before it starts the command. Only what another program starts for the command, such as WMI, gets out. If the runner has to start a new service while it is in its job, it allows breakaway for just that moment.
 - **macOS and Linux:** the command gets a session and process group of its own. The runner sends SIGTERM to the group, and SIGKILL after 2 s. If the runner is killed by force, a watchdog does it: a small `sh` with a pipe that closes when the runner dies.
-- **What left the group** is found by `KIROKIU_RUN=<id>` in its environment. The runner ends those last, and the service does it if the runner is gone. A runner inside another turn leaves that to the outer one, and nobody does it for a `hold`. Ids are never used again, and the service itself is started without the mark.
+- **What left the group** is found by `KIROKIU_RUN=<id>` in its environment, together with the same `KIROKIU_HOME`, as another home may have a run with that number. The runner ends those last, and the service does it if the runner is gone. A runner inside another turn leaves that to the outer one, and nobody does it for a `hold`. Ids are never used again, and the service itself is started without the mark.
 
 Kirokiu calls the system through `bun:ffi`, so it needs no program of its own in another language.
 
 **With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service.
 
-**If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run.
+**If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run. Each run has a key that its runner made. A turn is written down before the runner hears of it, and a runner that connects again with its key gets the same turn. Only runners that are connected are granted one. A runner that had a place looks for a service for 60 s before it gives up.
 
 **If a runner ends without a word,** its connection closes. The service checks the process id and start time, ends what is left of the run (not needed on Windows), and frees the turn. The start time matters: systems give old ids to new programs.
 
@@ -91,7 +91,7 @@ Projects that used the older file queue share `<temporary folder>/heavy-test-slo
 With the bridge on, a run needs both a file and the rules above, so never more run than there are places. Turn it off once every project on the computer has moved: only then can more small runs fit together.
 
 ## The database
-- `runs`: id, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, and what was expected.
+- `runs`: id, the runner's key, whether it is a `hold`, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, and what was expected.
 - `samples`: run, time, processors in use, memory. Kept 30 days.
 - `computer`: time, processor and memory in use in all, free memory, number running and waiting. Kept 30 days.
 
@@ -103,7 +103,8 @@ Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a l
 - It refuses requests with another `Host` or `Origin`, so that no website can reach it through the browser.
 - Output of runs is shown as text, never as HTML.
 - Logs may hold secrets that a command prints: they stay on the computer, readable only by the user.
-- A newer command that finds an older service asks it to restart. Runs go on, as above.
+- A service makes room for a newer one when a command has a higher protocol or version, or when its own files have changed since it started ([ADR 0008](decisions/0008-how-the-service-stays-the-only-one-and-up-to-date.md)). A lower version never restarts it. Runs go on, as above.
+- One lock for each home folder makes sure that only one runs. Its working folder is the home folder, and the token is new at each start.
 
 ## The dashboard
 - **Now:** processor and memory with what is reserved, what runs (time so far and expected, use, who asked, folder), what waits (place, reason, expected start), and the live output of any run.
