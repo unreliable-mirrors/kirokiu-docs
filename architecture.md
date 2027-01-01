@@ -64,12 +64,12 @@ Runs are of the same sort if the project (the name of the git remote, or else th
 - **Time:** the median of the last 10 that passed, without `hold`s, per unit of work if `--work` is given. A run with `--work` is compared with others that had it, and one without with others without. If there are none, the others count as they are.
 - **A run during which the computer slept** counts for memory only. The service notices it by not having looked for over 60 s.
 - **Until there are 3 runs that passed,** `hold`s not among them, it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
-- **A run that waits is expected anew** when one of its sort ends. One that runs keeps what it was granted.
+- **A run that waits is expected anew** when one of its sort ends. One that runs keeps what it was granted, and counts for more only while it uses far more.
 
 ## Who may start
 A run starts when both fit:
 
-- **Processor:** the expected use of all that run, and its own, is at most the number of logical processors.
+- **Processor:** what all that run count for, and the expected use of its own, is at most the number of logical processors. A running one counts for what was expected of it. If it uses more than 1.5 times that, averaged over about 20 s, it counts for all it uses, until it is below 1.25 times ([ADR 0019](decisions/0019-a-run-that-uses-far-more-processors-counts-for-what-it-uses.md)). While its use isn't known, as after a restart of the service, it counts as expected.
 - **Memory:** its expected peak is at most `free now − what running ones may still grow − 2 GiB`. A run may still grow by its expected peak less what it uses now. On Windows `free now` is the lower of free physical memory and what can still be committed, as runs are measured by what they commit. On macOS it is all but what programs have for themselves, what the system holds and what is compressed. On Linux a memory limit counts if it leaves less.
 
 Besides that:
