@@ -18,8 +18,8 @@ All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in 
 
 ## Commands
 - `kirokiu run [--long | --alone] [--work N] [--by WHO] <name> -- <command...>`: waits for a turn, runs, and ends with the command's exit code. `--work` is how much there is to do, such as the number of matches: the expected time grows with it.
-- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes. It measures the process tree of the program that started it (`--pid` for another), as the work is done there, and never stops it. On Windows it puts that program in a job for this, one that ends nothing, and what the program had started before isn't counted. That program sets `KIROKIU_RUN=<id>` for what it starts.
-- `kirokiu queue [--json]`, `kirokiu tail <id>`, `kirokiu wait <id>`, `kirokiu stats [name]`.
+- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes or the program that called it ends. It measures the process tree of that program (`--pid` for another), as the work is done there, and never stops it. On Windows it puts that program in a job for this, one that ends nothing, and what the program had started before isn't counted. There it looks past `kirokiu.exe`, a shell that only calls kirokiu, and the copy that Git's sh makes of itself. Inside another turn it prints that turn's id, and on CI `0`. That program sets `KIROKIU_RUN=<id>` for what it starts.
+- `kirokiu queue [--json]`, `kirokiu tail <id>`, `kirokiu wait <id>`, `kirokiu stats [name]`. The first three start the service if there is none, as only it can tell which runs still live, and go on through a restart of it. `tail` reads the log file itself and ends with 0 whatever the result. `wait` ends with the run's code, or with 75 if it has none (lost, or gave up waiting). Both end with 66 if there is no such run ([ADR 0012](decisions/0012-how-others-look-at-the-queue-and-hold-a-turn.md)).
 - `kirokiu open` opens the dashboard, `kirokiu sop` prints the rules, `kirokiu setup` prepares a computer, and `kirokiu doctor` says what is wrong.
 - `kirokiu service stop | status`.
 
@@ -43,7 +43,7 @@ The runner first looks for the program, and ends with 127 if there is none, or 1
 
 Kirokiu calls the system through `bun:ffi`, so it needs no program of its own in another language.
 
-**With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service. `CI=false` and `CI=0` count as not set. `KIROKIU_RUN` isn't set then.
+**With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service. `CI=false` and `CI=0` count as not set. `KIROKIU_RUN` isn't set then, except by a script that uses `hold`, which sets it to 0.
 
 **If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run. Each run has a key that its runner made. A turn is written down before the runner hears of it, and a runner that connects again with its key gets the same turn. Only runners that are connected are granted one. A runner that had a place looks for a service for 60 s before it gives up.
 
@@ -95,7 +95,7 @@ Projects that used the older file queue share `<temporary folder>/heavy-test-slo
 With the bridge on, a run needs both a file and the rules above, so never more run than there are places. The places are one more rule of the scheduler: those of the older queue count as running ordinary places for 10 minutes, and their memory only as what is missing from what is free ([ADR 0010](decisions/0010-the-older-queues-places-are-a-rule-of-the-scheduler.md)). Turn it off once every project on the computer has moved: only then can more small runs fit together.
 
 - **A file belongs to the run whose runner's id is in it.** Nothing else is kept, so a new service knows its files again. If no service is there when a run ends, its file is that of a dead process, and free.
-- **After a dead one's file is deleted, kirokiu leaves the place empty for 1 s.** Another script that saw the same file may be about to delete it.
+- **After a dead one's file is deleted, kirokiu leaves the place empty for 1 s.** Another script that saw the same file may be about to delete it. And it moves that file aside before it deletes it, and puts it back if somebody has just replaced it.
 - **Ordinary runs take the last free place,** so that the first stays free for long ones.
 - **The first that waits, if it is `--alone`,** has `wants-all.lock`. It gives its files back if it gives up, if another is moved to the front, or if too little memory is free and nothing else runs.
 - **The folder is that of the service,** so of the command that started it. `service.log` and `queue` name it.
