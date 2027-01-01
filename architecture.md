@@ -1,0 +1,111 @@
+# Architecture
+
+The design before the first line of code. Where the code departs from it, this page changes too (see the SOP).
+
+## The parts
+```
+agent ── kirokiu run ──┬── the command and all it starts
+                       │     (output to the agent and to a log file)
+                       └── service on 127.0.0.1 ── SQLite
+person ── dashboard ───────┘
+```
+
+- **The service** decides who goes, keeps the history and serves the dashboard. One for each user on a computer. It starts no commands.
+- **The runner,** `kirokiu run`, asks for a turn, starts the command as its own child, measures it and reports. There is one for each run.
+- **The dashboard** is a web page that the service serves.
+
+All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in `KIROKIU_HOME`: `kirokiu.db`, `logs/<id>.log`, `config.json` and `service.json` (process id, port, version, token).
+
+## Commands
+- `kirokiu run [--long | --alone] [--work N] [--by WHO] <name> -- <command...>`: waits for a turn, runs, and ends with the command's exit code. `--work` is how much there is to do, such as the number of matches: the expected time grows with it.
+- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes.
+- `kirokiu queue [--json]`, `kirokiu tail <id>`, `kirokiu wait <id>`, `kirokiu stats [name]`.
+- `kirokiu open` opens the dashboard, `kirokiu sop` prints the rules, `kirokiu setup` prepares a computer, and `kirokiu doctor` says what is wrong.
+- `kirokiu service stop | status`.
+
+There is no command to stop or move somebody else's run: that is for a person, on the dashboard. This is a rule against mistakes, not a wall: whoever can read `service.json` could get round it.
+
+## The life of a run
+1. The runner finds the service, or starts it detached and waits up to 10 s. If that fails it says why and ends with exit code 69. **It never runs the command unqueued.**
+2. It sends the name, flags, command, folder, project, branch, commit, who asks, and its process id with that process's start time. It keeps a WebSocket open.
+3. While it waits it prints its place, what it waits for and the expected start, and again only when its place changes.
+4. Once granted it starts the command with `KIROKIU_RUN=<id>`. Any `kirokiu run` or `hold` inside sees that and starts at once, as part of the same turn.
+5. Every 2 s it reports the processor time and memory of the whole process tree.
+6. At the end it reports the exit code and passes it on.
+
+**Stopping the runner, in any way, stops the whole tree.** On Windows the runner puts itself in a Job Object that ends its processes when it closes, before it starts the command, so nothing escapes. The service must be started before that, outside the job. On macOS and Linux it uses a process group, and the service stops what is left of the group if the runner was killed.
+
+**With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service.
+
+**If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run.
+
+**If a runner ends without a word,** its connection closes. The service checks the process id and start time, and frees the turn. The start time matters: systems give old ids to new programs.
+
+## What a run costs
+Runs are of the same sort if the project (the name of the git remote, or else the folder) and the name are the same.
+
+- **Memory:** the highest peak of the last 10 runs, plus 10%. Failed runs count too, as they show at least what it needed.
+- **Processor:** the 75th percentile of the average number of logical processors in use, over the last 10.
+- **Time:** the median of the last 10 that succeeded, per unit of work if `--work` is given.
+- **Until there are 3 runs,** it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
+
+## Who may start
+A run starts when both fit:
+
+- **Processor:** the expected use of all that run, and its own, is at most the number of logical processors.
+- **Memory:** its expected peak is at most `free now − what running ones may still grow − 2 GiB`. A run may still grow by its expected peak less what it uses now.
+
+Besides that:
+
+- **If nothing runs, the first one always starts,** however much it asks for. Otherwise a small computer would wait for ever.
+- **Long runs leave room:** one starts beside another long run only if an ordinary place would still fit beside all long ones.
+- **Alone** means that nothing else runs.
+- **With less than 1 GiB really free,** nothing new starts, and the dashboard says so. Kirokiu never stops a run for its memory.
+
+## Who goes first
+1. A run that a person moved to the front.
+2. Runs that are `--alone`, in the order they came.
+3. The rest by `(waited + expected time) / expected time`, highest first. Short ones go first, and everyone rises while waiting.
+
+**The one in front that doesn't fit gets a reserved start:** the moment when enough running ones are expected to have ended. It keeps the reservation until it starts; only the first two sorts above come before it. Others may start meanwhile only if they fit now and are expected to end before that moment. Once the moment has passed, nobody passes any more. So nobody waits for ever, and no room stands empty beside a long run while short ones could use it.
+
+The scheduler is a pure function: `(now, computer, running, waiting) → (start these, reservation, a reason for each that waits)`. The reasons are what `queue` and the dashboard show. It runs whenever something changes, and every 2 s.
+
+## The old lock files
+Projects that used the older file queue share `<temporary folder>/heavy-test-slots/`. While `bridge` is on in `config.json`, kirokiu takes part in it, so both can be used on one computer:
+
+- There are `min(logical processors / 4, memory in GiB / 6)` places, rounded down, at least 1.
+- A place is `slot-N.lock`, created exclusively, with a process id on line 1 and a label on line 2. Kirokiu writes the runner's id. It is deleted at the end.
+- A file whose process is gone is free. Read it again before deleting: if it changed, somebody has just taken it. One without an id is being written, and counts as taken for 10 s.
+- A run takes one place, and `--long` only `slot-1.lock`.
+- `--alone` writes `wants-all.lock` in the same way, then takes all places in order, and deletes `wants-all.lock` once it has them.
+- While somebody else has `wants-all.lock`, nobody takes `slot-1.lock`. The others may be taken only while `slot-1.lock` belongs to a living process that isn't the one in `wants-all.lock`.
+
+With the bridge on, a run needs both a file and the rules above, so never more run than there are places. Turn it off once every project on the computer has moved: only then can more small runs fit together.
+
+## The database
+- `runs`: id, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, exit code, processor seconds, peak memory, and what was expected.
+- `samples`: run, time, processors in use, memory. Kept 30 days.
+- `computer`: time, processor and memory in use in all, free memory, number running and waiting. Kept 30 days.
+
+Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a line that says so. The schema has a version and moves forward by itself.
+
+## The service and its safety
+- HTTP and WebSocket on 127.0.0.1 only, port 4664, or the one in `config.json`.
+- Every request needs the token in `service.json`, which only the user can read. `kirokiu open` passes it to the browser once, which then keeps it in a cookie (`HttpOnly`, `SameSite=Strict`).
+- It refuses requests with another `Host` or `Origin`, so that no website can reach it through the browser.
+- Output of runs is shown as text, never as HTML.
+- Logs may hold secrets that a command prints: they stay on the computer, readable only by the user.
+- A newer command that finds an older service asks it to restart. Runs go on, as above.
+
+## The dashboard
+- **Now:** processor and memory with what is reserved, what runs (time so far and expected, use, who asked, folder), what waits (place, reason, expected start), and the live output of any run.
+- **History:** runs by day, time spent waiting against running, the heaviest and the slowest sorts, how each sort changes over time, and how good the expectations were.
+- **A person can** stop a run, move one to the front, and pause the queue.
+- **Flags:** no output and no processor use for 10 minutes, more than twice the expected time, or more memory than expected. It only flags, and stops nothing.
+
+## How it reaches projects
+- **Each developer installs it:** `bun install -g github:unreliable-mirrors/kirokiu`, then `kirokiu setup`.
+- **`kirokiu setup`** shows each change and asks before making it: one line in the user's `~/.claude/CLAUDE.md` that imports the rules, and a Claude Code hook that stops a heavy command started outside kirokiu. It can undo both.
+- **`kirokiu.json` in a repo** lists its heavy commands for the hook: `{ "heavy": ["bun run test:slow"] }`.
+- **A launcher in each repo,** a script of about 10 lines that never changes: on CI it runs the command directly; otherwise it calls `kirokiu`; and if that isn't installed it fails and says how to install it.
