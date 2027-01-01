@@ -32,7 +32,7 @@ The runner first looks for the program, and ends with 127 if there is none, or 1
 2. It sends the name, flags, command, folder, project, branch, commit, who asks, and its process id with that process's start time. It keeps a WebSocket open.
 3. While it waits it prints its place, what it waits for and the expected start, and again only when its place changes. While a new service begins it says so once, and then the first real reason.
 4. Once granted it starts the command with `KIROKIU_RUN=<id>`. Any `kirokiu run` or `hold` inside sees that and starts at once, as part of the same turn: without a service, a number or a log of its own. Its output is in the log of the outer one. The command writes to a pipe, not to a terminal.
-5. Every 2 s it reports the processor time and memory of the whole process tree, without itself.
+5. Every 2 s, and sooner at first, it reports the processor time and memory of the whole process tree, without itself, and once more when the tree has ended. Where looking takes long, as on Linux with many GB in use, it looks less often, so that it stays under 1% of one processor.
 6. When the command ends, the runner ends what is left of its tree, and only then reports the exit code, which frees the turn. It passes the code on exactly.
 
 **Stopping the runner, in any way, stops the whole tree** ([ADR 0006](decisions/0006-how-a-process-tree-is-measured-and-ended.md), [ADR 0009](decisions/0009-what-else-a-run-needs-to-end-cleanly.md)).
@@ -52,17 +52,19 @@ Kirokiu calls the system through `bun:ffi`, so it needs no program of its own in
 ## What a run costs
 Runs are of the same sort if the project (the name of the git remote, or else the folder) and the name are the same.
 
-- **Memory:** the highest peak of the last 10 runs, plus 10%. Failed runs count too, as they show at least what it needed.
-- **What counts as its memory** is what the tree has for itself alone: committed memory on Windows, `phys_footprint` on macOS, and on Linux the anonymous and shared part of PSS, with what is swapped out. On Windows the peak is exact. On the others one that lasts less than 2 s may be missed.
-- **Processor:** the 75th percentile of the average number of logical processors in use, over the last 10.
-- **Time:** the median of the last 10 that succeeded, per unit of work if `--work` is given.
-- **Until there are 3 runs,** it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
+- **Memory:** the highest peak of the last 10 runs, plus 10%. Failed, stopped and lost runs count too, as they show at least what it needed.
+- **What counts as its memory** is what the tree has for itself alone: committed memory on Windows, `phys_footprint` on macOS, and on Linux the anonymous and shared part of PSS, with what is swapped out. On Windows the peak is exact. On the others one that lasts less than 2 s may be missed, and a run under 0.1 s has no known memory.
+- **Processor:** the 75th percentile of the average number of logical processors in use, over the last 10. Runs that were stopped or lost don't count.
+- **A run that didn't pass never lowers what is expected:** memory and processors are also taken from the last 10 that passed, and the higher one counts ([ADR 0011](decisions/0011-a-failed-run-never-lowers-what-is-expected.md)).
+- **Time:** the median of the last 10 that succeeded, per unit of work if `--work` is given. A run with `--work` is compared with others that had it, and one without with others without. If there are none, the others count as they are.
+- **Until there are 3 runs that passed,** it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
+- **A run that waits is expected anew** when one of its sort ends. One that runs keeps what it was granted.
 
 ## Who may start
 A run starts when both fit:
 
 - **Processor:** the expected use of all that run, and its own, is at most the number of logical processors.
-- **Memory:** its expected peak is at most `free now − what running ones may still grow − 2 GiB`. A run may still grow by its expected peak less what it uses now. On Windows `free now` is the lower of free physical memory and what can still be committed, as runs are measured by what they commit.
+- **Memory:** its expected peak is at most `free now − what running ones may still grow − 2 GiB`. A run may still grow by its expected peak less what it uses now. On Windows `free now` is the lower of free physical memory and what can still be committed, as runs are measured by what they commit. On macOS it is all but what programs have for themselves, what the system holds and what is compressed. On Linux a memory limit counts if it leaves less.
 
 Besides that:
 
@@ -103,7 +105,7 @@ With the bridge on, a run needs both a file and the rules above, so never more r
 ## The database
 - `runs`: id, the runner's key, whether it is a `hold`, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, and what was expected.
 - `samples`: run, time, processors in use, memory. Kept 30 days.
-- `computer`: time, processor and memory in use in all, free memory, number running and waiting. Kept 30 days.
+- `computer`: time, processor and memory in use in all, free memory, number running and waiting. Written every 10 s, and kept 30 days.
 
 Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a line that says so. The schema has a version and moves forward by itself.
 
