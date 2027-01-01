@@ -18,7 +18,7 @@ All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in 
 
 ## Commands
 - `kirokiu run [--long | --alone] [--work N] [--by WHO] <name> -- <command...>`: waits for a turn, runs, and ends with the command's exit code. `--work` is how much there is to do, such as the number of matches: the expected time grows with it.
-- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes. It measures the process tree of the program that started it (`--pid` for another), as the work is done there, and never stops it. That program sets `KIROKIU_RUN=<id>` for what it starts.
+- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes. It measures the process tree of the program that started it (`--pid` for another), as the work is done there, and never stops it. On Windows it puts that program in a job for this, one that ends nothing, and what the program had started before isn't counted. That program sets `KIROKIU_RUN=<id>` for what it starts.
 - `kirokiu queue [--json]`, `kirokiu tail <id>`, `kirokiu wait <id>`, `kirokiu stats [name]`.
 - `kirokiu open` opens the dashboard, `kirokiu sop` prints the rules, `kirokiu setup` prepares a computer, and `kirokiu doctor` says what is wrong.
 - `kirokiu service stop | status`.
@@ -26,25 +26,32 @@ All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in 
 There is no command to stop or move somebody else's run: that is for a person, on the dashboard. This is a rule against mistakes, not a wall: whoever can read `service.json` could get round it.
 
 ## The life of a run
-1. The runner finds the service, or starts it detached and waits up to 10 s. If that fails it says why and ends with exit code 69. **It never runs the command unqueued.**
+1. The runner finds the service, or starts it and waits up to 10 s. It does so through a short step that starts the service detached and ends, so that no parent id leads from the runner to the service: agents' tools end what they find that way. On Windows the step also leaves the job it is in. If that fails it says why and ends with exit code 69. **It never runs the command unqueued.**
 2. It sends the name, flags, command, folder, project, branch, commit, who asks, and its process id with that process's start time. It keeps a WebSocket open.
 3. While it waits it prints its place, what it waits for and the expected start, and again only when its place changes.
 4. Once granted it starts the command with `KIROKIU_RUN=<id>`. Any `kirokiu run` or `hold` inside sees that and starts at once, as part of the same turn.
-5. Every 2 s it reports the processor time and memory of the whole process tree.
+5. Every 2 s it reports the processor time and memory of the whole process tree, without itself.
 6. At the end it reports the exit code and passes it on.
 
-**Stopping the runner, in any way, stops the whole tree.** On Windows the runner puts itself in a Job Object that ends its processes when it closes, before it starts the command, so nothing escapes. The service must be started before that, outside the job. On macOS and Linux it uses a process group, and the service stops what is left of the group if the runner was killed.
+**Stopping the runner, in any way, stops the whole tree** ([ADR 0006](decisions/0006-how-a-process-tree-is-measured-and-ended.md)).
+
+- **Windows:** the runner puts itself in a Job Object that ends its processes when it closes, before it starts the command. Only what another program starts for the command, such as WMI, gets out. If the runner has to start a new service while it is in its job, it allows breakaway for just that moment.
+- **macOS and Linux:** the command gets a session and process group of its own. The runner sends SIGTERM to the group, and SIGKILL after 2 s. If the runner is killed by force, a watchdog does it: a small `sh` with a pipe that closes when the runner dies.
+- **What left the group** is found by `KIROKIU_RUN=<id>` in its environment. The runner ends those last, and the service does it if the runner is gone. A runner inside another turn leaves that to the outer one, and nobody does it for a `hold`. Ids are never used again, and the service itself is started without the mark.
+
+Kirokiu calls the system through `bun:ffi`, so it needs no program of its own in another language.
 
 **With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service.
 
 **If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run.
 
-**If a runner ends without a word,** its connection closes. The service checks the process id and start time, and frees the turn. The start time matters: systems give old ids to new programs.
+**If a runner ends without a word,** its connection closes. The service checks the process id and start time, ends what is left of the run (not needed on Windows), and frees the turn. The start time matters: systems give old ids to new programs.
 
 ## What a run costs
 Runs are of the same sort if the project (the name of the git remote, or else the folder) and the name are the same.
 
 - **Memory:** the highest peak of the last 10 runs, plus 10%. Failed runs count too, as they show at least what it needed.
+- **What counts as its memory** is what the tree has for itself alone: committed memory on Windows, `phys_footprint` on macOS, and on Linux the anonymous and shared part of PSS, with what is swapped out. On Windows the peak is exact. On the others one that lasts less than 2 s may be missed.
 - **Processor:** the 75th percentile of the average number of logical processors in use, over the last 10.
 - **Time:** the median of the last 10 that succeeded, per unit of work if `--work` is given.
 - **Until there are 3 runs,** it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
@@ -53,7 +60,7 @@ Runs are of the same sort if the project (the name of the git remote, or else th
 A run starts when both fit:
 
 - **Processor:** the expected use of all that run, and its own, is at most the number of logical processors.
-- **Memory:** its expected peak is at most `free now − what running ones may still grow − 2 GiB`. A run may still grow by its expected peak less what it uses now.
+- **Memory:** its expected peak is at most `free now − what running ones may still grow − 2 GiB`. A run may still grow by its expected peak less what it uses now. On Windows `free now` is the lower of free physical memory and what can still be committed, as runs are measured by what they commit.
 
 Besides that:
 
