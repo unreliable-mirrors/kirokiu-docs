@@ -60,14 +60,14 @@ Besides that:
 - **If nothing runs, the first one always starts,** however much it asks for. Otherwise a small computer would wait for ever.
 - **Long runs leave room:** one starts beside another long run only if an ordinary place would still fit beside all long ones.
 - **Alone** means that nothing else runs.
-- **With less than 1 GiB really free,** nothing new starts, and the dashboard says so. Kirokiu never stops a run for its memory.
+- **With less than 1 GiB really free,** nothing new starts, even if nothing runs, and the dashboard says so. Kirokiu never stops a run for its memory.
 
 ## Who goes first
-1. A run that a person moved to the front.
+1. A run that a person moved to the front, the last one moved first.
 2. Runs that are `--alone`, in the order they came.
 3. The rest by `(waited + expected time) / expected time`, highest first. Short ones go first, and everyone rises while waiting.
 
-**The one in front that doesn't fit gets a reserved start:** the moment when enough running ones are expected to have ended. It keeps the reservation until it starts; only the first two sorts above come before it. Others may start meanwhile only if they fit now and are expected to end before that moment. Once the moment has passed, nobody passes any more. So nobody waits for ever, and no room stands empty beside a long run while short ones could use it.
+**The one in front that doesn't fit gets a reserved start:** the moment when enough running ones are expected to have ended. It keeps the reservation until it starts; only the first two sorts above come before it, and it is next after them. Others may start meanwhile only if they fit now and are expected to end before that moment. The moment is worked out again each time, as if those that passed weren't there, so they never move it later. A run that takes longer than expected is expected to need another quarter of the time it took so far. So nobody waits for ever, and no room stands empty beside a long run while short ones could use it, even if it takes much longer than expected.
 
 The scheduler is a pure function: `(now, computer, running, waiting) → (start these, reservation, a reason for each that waits)`. The reasons are what `queue` and the dashboard show. It runs whenever something changes, and every 2 s.
 
@@ -84,7 +84,7 @@ Projects that used the older file queue share `<temporary folder>/heavy-test-slo
 With the bridge on, a run needs both a file and the rules above, so never more run than there are places. Turn it off once every project on the computer has moved: only then can more small runs fit together.
 
 ## The database
-- `runs`: id, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, exit code, processor seconds, peak memory, and what was expected.
+- `runs`: id, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, and what was expected.
 - `samples`: run, time, processors in use, memory. Kept 30 days.
 - `computer`: time, processor and memory in use in all, free memory, number running and waiting. Kept 30 days.
 
