@@ -26,22 +26,24 @@ All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in 
 There is no command to stop or move somebody else's run: that is for a person, on the dashboard. This is a rule against mistakes, not a wall: whoever can read `service.json` could get round it.
 
 ## The life of a run
+The runner first looks for the program, and ends with 127 if there is none, or 126 if it can't be started. So a typing mistake doesn't wait for a turn.
+
 1. The runner finds the service, or starts it and waits up to 10 s. It does so through a short step that starts the service detached and ends, so that no parent id leads from the runner to the service: agents' tools end what they find that way. On Windows the step also leaves the job it is in. If that fails it says why and ends with exit code 69. **It never runs the command unqueued.**
 2. It sends the name, flags, command, folder, project, branch, commit, who asks, and its process id with that process's start time. It keeps a WebSocket open.
-3. While it waits it prints its place, what it waits for and the expected start, and again only when its place changes.
-4. Once granted it starts the command with `KIROKIU_RUN=<id>`. Any `kirokiu run` or `hold` inside sees that and starts at once, as part of the same turn.
+3. While it waits it prints its place, what it waits for and the expected start, and again only when its place changes. While a new service begins it says so once, and then the first real reason.
+4. Once granted it starts the command with `KIROKIU_RUN=<id>`. Any `kirokiu run` or `hold` inside sees that and starts at once, as part of the same turn: without a service, a number or a log of its own. Its output is in the log of the outer one. The command writes to a pipe, not to a terminal.
 5. Every 2 s it reports the processor time and memory of the whole process tree, without itself.
-6. At the end it reports the exit code and passes it on.
+6. When the command ends, the runner ends what is left of its tree, and only then reports the exit code, which frees the turn. It passes the code on exactly.
 
-**Stopping the runner, in any way, stops the whole tree** ([ADR 0006](decisions/0006-how-a-process-tree-is-measured-and-ended.md)).
+**Stopping the runner, in any way, stops the whole tree** ([ADR 0006](decisions/0006-how-a-process-tree-is-measured-and-ended.md), [ADR 0009](decisions/0009-what-else-a-run-needs-to-end-cleanly.md)).
 
-- **Windows:** the runner puts itself in a Job Object that ends its processes when it closes, before it starts the command. Only what another program starts for the command, such as WMI, gets out. If the runner has to start a new service while it is in its job, it allows breakaway for just that moment.
-- **macOS and Linux:** the command gets a session and process group of its own. The runner sends SIGTERM to the group, and SIGKILL after 2 s. If the runner is killed by force, a watchdog does it: a small `sh` with a pipe that closes when the runner dies.
+- **Windows:** the runner puts itself in a Job Object that ends its processes when it closes, before it starts the command. Only what another program starts for the command, such as WMI, gets out. If the runner has to start a new service while it is in its job, it allows breakaway for just that moment. The installed `kirokiu.exe` only starts Bun and waits, so the runner ends when it is gone.
+- **macOS and Linux:** the command gets a session and process group of its own. The runner sends SIGTERM to the group, and SIGKILL after 2 s. If the runner is killed by force, a watchdog does it: a small `sh` with a pipe that closes when the runner dies. It has a session of its own, so it also outlives a kill of the caller's whole group.
 - **What left the group** is found by `KIROKIU_RUN=<id>` in its environment, together with the same `KIROKIU_HOME`, as another home may have a run with that number. The runner ends those last, and the service does it if the runner is gone. A runner inside another turn leaves that to the outer one, and nobody does it for a `hold`. Ids are never used again, and the service itself is started without the mark.
 
 Kirokiu calls the system through `bun:ffi`, so it needs no program of its own in another language.
 
-**With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service.
+**With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service. `CI=false` and `CI=0` count as not set. `KIROKIU_RUN` isn't set then.
 
 **If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run. Each run has a key that its runner made. A turn is written down before the runner hears of it, and a runner that connects again with its key gets the same turn. Only runners that are connected are granted one. A runner that had a place looks for a service for 60 s before it gives up.
 
