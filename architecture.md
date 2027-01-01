@@ -18,7 +18,7 @@ All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in 
 
 ## Commands
 - `kirokiu run [--long | --alone] [--work N] [--by WHO] <name> -- <command...>`: waits for a turn, runs, and ends with the command's exit code. `--work` is how much there is to do, such as the number of matches: the expected time grows with it.
-- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes.
+- `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes. It measures the process tree of the program that started it (`--pid` for another), as the work is done there, and never stops it. That program sets `KIROKIU_RUN=<id>` for what it starts.
 - `kirokiu queue [--json]`, `kirokiu tail <id>`, `kirokiu wait <id>`, `kirokiu stats [name]`.
 - `kirokiu open` opens the dashboard, `kirokiu sop` prints the rules, `kirokiu setup` prepares a computer, and `kirokiu doctor` says what is wrong.
 - `kirokiu service stop | status`.
