@@ -58,8 +58,9 @@ Runs are of the same sort if the project (the name of the git remote, or else th
 - **What counts as its memory** is what the tree has for itself alone: committed memory on Windows, `phys_footprint` on macOS, and on Linux the anonymous and shared part of PSS, with what is swapped out. On Windows the peak is exact. On the others one that lasts less than 2 s may be missed, and a run under 0.1 s has no known memory.
 - **Processor:** the 75th percentile of the average number of logical processors in use, over the last 10. Runs that were stopped or lost don't count.
 - **A run that didn't pass never lowers what is expected:** memory and processors are also taken from the last 10 that passed, and the higher one counts ([ADR 0011](decisions/0011-a-failed-run-never-lowers-what-is-expected.md)).
-- **Time:** the median of the last 10 that succeeded, per unit of work if `--work` is given. A run with `--work` is compared with others that had it, and one without with others without. If there are none, the others count as they are.
-- **Until there are 3 runs that passed,** it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
+- **A `hold` never lowers it either,** as one that did nothing, or whose caller was killed, looks like one that did its work. It isn't one of the runs that passed. It counts for memory and processors as a failed run does, and for time with the 75th percentile of the last 10 if that is more, but not for a run with `--work`. One that took less than 10 s, and less than 10 s of one processor, doesn't count at all ([ADR 0015](decisions/0015-a-hold-only-raises-what-is-expected.md)).
+- **Time:** the median of the last 10 that passed, without `hold`s, per unit of work if `--work` is given. A run with `--work` is compared with others that had it, and one without with others without. If there are none, the others count as they are.
+- **Until there are 3 runs that passed,** `hold`s not among them, it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
 - **A run that waits is expected anew** when one of its sort ends. One that runs keeps what it was granted.
 
 ## Who may start
