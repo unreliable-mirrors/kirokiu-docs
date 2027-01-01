@@ -84,13 +84,21 @@ The scheduler is a pure function: `(now, computer, running, waiting) → (start 
 Projects that used the older file queue share `<temporary folder>/heavy-test-slots/`. While `bridge` is on in `config.json`, kirokiu takes part in it, so both can be used on one computer:
 
 - There are `min(logical processors / 4, memory in GiB / 6)` places, rounded down, at least 1.
-- A place is `slot-N.lock`, created exclusively, with a process id on line 1 and a label on line 2. Kirokiu writes the runner's id. It is deleted at the end.
+- A place is `slot-N.lock`, created exclusively, with a process id at the beginning of line 1 and a label on line 2, or behind the id. Kirokiu writes the runner's id. It is deleted at the end.
 - A file whose process is gone is free. Read it again before deleting: if it changed, somebody has just taken it. One without an id is being written, and counts as taken for 10 s.
 - A run takes one place, and `--long` only `slot-1.lock`.
 - `--alone` writes `wants-all.lock` in the same way, then takes all places in order, and deletes `wants-all.lock` once it has them.
 - While somebody else has `wants-all.lock`, nobody takes `slot-1.lock`. The others may be taken only while `slot-1.lock` belongs to a living process that isn't the one in `wants-all.lock`.
 
-With the bridge on, a run needs both a file and the rules above, so never more run than there are places. Turn it off once every project on the computer has moved: only then can more small runs fit together.
+With the bridge on, a run needs both a file and the rules above, so never more run than there are places. The places are one more rule of the scheduler: those of the older queue count as running ordinary places for 10 minutes, and their memory only as what is missing from what is free ([ADR 0010](decisions/0010-the-older-queues-places-are-a-rule-of-the-scheduler.md)). Turn it off once every project on the computer has moved: only then can more small runs fit together.
+
+- **A file belongs to the run whose runner's id is in it.** Nothing else is kept, so a new service knows its files again. If no service is there when a run ends, its file is that of a dead process, and free.
+- **After a dead one's file is deleted, kirokiu leaves the place empty for 1 s.** Another script that saw the same file may be about to delete it.
+- **Ordinary runs take the last free place,** so that the first stays free for long ones.
+- **The first that waits, if it is `--alone`,** has `wants-all.lock`. It gives its files back if it gives up, if another is moved to the front, or if too little memory is free and nothing else runs.
+- **The folder is that of the service,** so of the command that started it. `service.log` and `queue` name it.
+- **If the files can't be used,** runs wait for 30 s with that reason, and then go on without them, never more than there are places. `service.log` and `queue` say so.
+- **`bridge` is read when the service starts.** Turned on, running ones get files as far as there are any. Turned off, files stay until their runners end.
 
 ## The database
 - `runs`: id, the runner's key, whether it is a `hold`, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, and what was expected.
