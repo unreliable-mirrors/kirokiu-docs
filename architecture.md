@@ -10,7 +10,7 @@ agent ── kirokiu run ──┬── the command and all it starts
 person ── dashboard ───────┘
 ```
 
-- **The service** decides who goes, keeps the history and serves the dashboard. One for each user on a computer. It starts no commands.
+- **The service** decides who goes, keeps the history, serves the dashboard and keeps the computer awake while something runs. One for each user on a computer. It starts no commands.
 - **The runner,** `kirokiu run`, asks for a turn, starts the command as its own child, measures it and reports. There is one for each run.
 - **The dashboard** is a web page that the service serves.
 
@@ -47,6 +47,8 @@ Kirokiu calls the system through `bun:ffi`, so it needs no program of its own in
 
 **With `CI` set,** `run` starts the command at once and `hold` grants at once, without a service. `CI=false` and `CI=0` count as not set. `KIROKIU_RUN` isn't set then, except by a script that uses `hold`, which sets it to 0.
 
+**While something runs, the computer doesn't go to sleep by itself.** The service asks the system for it at its look every 2 s, and takes it back when nothing runs any more. The request ends with the service, however that ends. With less than 20% of battery and not plugged in it isn't asked for. Closing the lid or choosing to sleep works as ever. On Linux only logind heeds it, not GNOME or KDE. `keepAwake` in `config.json` turns it off ([ADR 0016](decisions/0016-the-service-keeps-the-computer-awake.md)).
+
 **If the service ends,** commands go on. Each runner starts or finds a new one and says what it has. A new service grants nothing for its first 10 s, and counts every run in the database whose process (same id and start time) still lives. So an update never loses a run. Each run has a key that its runner made. A turn is written down before the runner hears of it, and a runner that connects again with its key gets the same turn. Only runners that are connected are granted one. A runner that had a place looks for a service for 60 s before it gives up.
 
 **If a runner ends without a word,** its connection closes. The service checks the process id and start time, ends what is left of the run (not needed on Windows), and frees the turn. The start time matters: systems give old ids to new programs.
@@ -60,6 +62,7 @@ Runs are of the same sort if the project (the name of the git remote, or else th
 - **A run that didn't pass never lowers what is expected:** memory and processors are also taken from the last 10 that passed, and the higher one counts ([ADR 0011](decisions/0011-a-failed-run-never-lowers-what-is-expected.md)).
 - **A `hold` never lowers it either,** as one that did nothing, or whose caller was killed, looks like one that did its work. It isn't one of the runs that passed. It counts for memory and processors as a failed run does, and for time with the 75th percentile of the last 10 if that is more, but not for a run with `--work`. One that took less than 10 s, and less than 10 s of one processor, doesn't count at all ([ADR 0015](decisions/0015-a-hold-only-raises-what-is-expected.md)).
 - **Time:** the median of the last 10 that passed, without `hold`s, per unit of work if `--work` is given. A run with `--work` is compared with others that had it, and one without with others without. If there are none, the others count as they are.
+- **A run during which the computer slept** counts for memory only. The service notices it by not having looked for over 60 s.
 - **Until there are 3 runs that passed,** `hold`s not among them, it counts as an *ordinary place*, 4 logical processors and 6 GiB, or as what was measured if that is more, and as 10 minutes if no time is known.
 - **A run that waits is expected anew** when one of its sort ends. One that runs keeps what it was granted.
 
@@ -106,7 +109,7 @@ With the bridge on, a run needs both a file and the rules above, so never more r
 - **`bridge` is read when the service starts.** Turned on, running ones get files as far as there are any. Turned off, files stay until their runners end.
 
 ## The database
-- `runs`: id, the runner's key, whether it is a `hold`, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, and what was expected.
+- `runs`: id, the runner's key, whether it is a `hold`, project, name, command, folder, branch, commit, requester, flags, work, process id and start time, state (`waiting`, `running`, `passed`, `failed`, `stopped`, `lost`), times of asking, starting and ending, when it was moved to the front, when it got the reservation, whether it passed one that had it, exit code, processor seconds, peak memory, what was expected, and whether the computer slept meanwhile.
 - `samples`: run, time, processors in use, memory. Kept 30 days.
 - `computer`: time, processor and memory in use in all, free memory, number running and waiting. Written every 10 s, and kept 30 days.
 
