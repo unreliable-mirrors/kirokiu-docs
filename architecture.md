@@ -14,7 +14,7 @@ person ── dashboard ───────┘
 - **The runner,** `kirokiu run`, asks for a turn, starts the command as its own child, measures it and reports. There is one for each run.
 - **The dashboard** is a web page that the service serves.
 
-All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in `KIROKIU_HOME`: `kirokiu.db`, `logs/<id>.log`, `config.json`, `service.json` (process id, port, version, token), `service.lock`, `service.log` (at most 2 MB with the older part) and `service-error.json` (why the last start failed).
+All in TypeScript on Bun, in one package. Everything is in `~/.kirokiu/`, or in `KIROKIU_HOME`: `kirokiu.db`, `logs/<id>.log`, `config.json`, `service.json` (process id, port, version, token), `service.lock`, `service.log` (at most 2 MB with the older part), `service-error.json` (why the last start failed), and from setup `kirokiu-rules.md`, `kirokiu-hook.ts`, `setup.json` (what it did) and `backups/`.
 
 ## Commands
 - `kirokiu run [--long | --alone] [--work N] [--by WHO] <name> -- <command...>`: waits for a turn, runs, and ends with the command's exit code. `--work` is how much there is to do, such as the number of matches: the expected time grows with it.
@@ -126,6 +126,6 @@ Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a l
 
 ## How it reaches projects
 - **Each developer installs it:** `bun install -g github:unreliable-mirrors/kirokiu`, then `kirokiu setup`.
-- **`kirokiu setup`** shows each change and asks before making it: one line in the user's `~/.claude/CLAUDE.md` that imports the rules, and a Claude Code hook that stops a heavy command started outside kirokiu. It can undo both.
-- **`kirokiu.json` in a repo** lists its heavy commands for the hook: `{ "heavy": ["bun run test:slow"] }`.
+- **`kirokiu setup`** shows each change and asks before making it: one line in the user's `~/.claude/CLAUDE.md` that imports the rules, a Claude Code hook that stops a heavy command started outside kirokiu, and the bridge if the older queue's folder is there. `--undo` takes back only these. The line and the hook lead to copies in `~/.kirokiu/`, which the service renews when it starts ([ADR 0013](decisions/0013-how-setup-changes-a-computer.md)).
+- **`kirokiu.json` in a repo** lists its heavy commands for the hook: `{ "heavy": ["bun run test:slow"] }`. Options behind one make no difference, a name or a file does, and ` *` at its end stands for anything. The hook lets through what it can't read, and everything if it fails.
 - **A launcher in each repo,** a script of about 10 lines that never changes: on CI it runs the command directly; otherwise it calls `kirokiu`; and if that isn't installed it fails and says how to install it.
