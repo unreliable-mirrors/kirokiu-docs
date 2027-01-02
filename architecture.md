@@ -23,7 +23,7 @@ Bun would use the `.env`, `bunfig.toml` and `tsconfig.json` of the folder that a
 - `kirokiu hold [--long | --alone] <name>`: for scripts that do their work themselves. Prints `granted <id>` when it has the turn, and keeps it until its input closes or the program that called it ends. If that program ends first, it waits up to 2 s for its input to close, and then counts as let go; otherwise it was stopped ([ADR 0018](decisions/0018-what-ends-with-what-as-built.md)). It measures the process tree of that program (`--pid` for another), as the work is done there, and never stops it. On Windows it puts that program in a job for this, one that ends nothing, and what the program had started before isn't counted. There it looks past `kirokiu.exe`, a shell that only calls kirokiu, and the copy that Git's sh makes of itself. Inside another turn it prints that turn's id, and on CI `0`. That program sets `KIROKIU_RUN=<id>` for what it starts.
 - `kirokiu queue [--json]`, `kirokiu tail <id>`, `kirokiu wait <id>`, `kirokiu stats [name]`. The first three start the service if there is none, as only it can tell which runs still live, and go on through a restart of it. `tail` reads the log file itself and ends with 0 whatever the result. `wait` ends with the run's code, or with 75 if it has none (lost, or gave up waiting). Both end with 66 if there is no such run ([ADR 0012](decisions/0012-how-others-look-at-the-queue-and-hold-a-turn.md)).
 - `kirokiu open` opens the dashboard, `kirokiu sop` prints the rules, `kirokiu setup` prepares a computer, and `kirokiu doctor` says what is wrong.
-- `kirokiu service stop | status`.
+- `kirokiu service stop | status`. `stop` waits up to 30 s for a busy service, and then ends its process by force. `status` ends with 1 only if none runs.
 
 There is no command to stop or move somebody else's run: that is for a person, on the dashboard. This is a rule against mistakes, not a wall: whoever can read `service.json` could get round it.
 
@@ -122,6 +122,7 @@ Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a l
 - Output of runs is shown as text, never as HTML.
 - Logs may hold secrets that a command prints: they stay on the computer, readable only by the user.
 - A service makes room for a newer one when a command has a higher protocol or version, or when its own files have changed since it started ([ADR 0008](decisions/0008-how-the-service-stays-the-only-one-and-up-to-date.md)). A lower version never restarts it. Runs go on, as above.
+- Only `kirokiu service stop` ever ends a service by force, and only if the process started when `service.json` says and its command is that of a service of this home. Other commands that get no answer wait or give up. How long they wait is counted in their own running time, so that a command that got no processor doesn't take that for silence ([ADR 0020](decisions/0020-a-person-can-always-stop-the-service.md)).
 - One lock for each home folder makes sure that only one runs. Its working folder is the home folder, and the token is new at each start.
 
 ## The dashboard
