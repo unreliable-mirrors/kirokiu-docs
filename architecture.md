@@ -118,7 +118,7 @@ Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a l
 
 ## The service and its safety
 - HTTP and WebSocket on 127.0.0.1 only, port 4664, or the one in `config.json`.
-- Every request needs the token in `service.json`, which only the user can read. `kirokiu open` passes it to the browser once, which then keeps it in a cookie (`HttpOnly`, `SameSite=Strict`).
+- Every request of a command needs the token in `service.json`, which only the user can read. No browser ever gets it. `kirokiu open` gets a ticket that lets in one browser, once, within 2 minutes. That has a cookie then (`HttpOnly`, `SameSite=Strict`) and a key, both made from the token, and both end with the service. They open only the dashboard, and only its connection takes a person's orders ([ADR 0023](decisions/0023-how-a-person-gets-in-and-gives-orders.md)).
 - It refuses requests with another `Host` or `Origin`, so that no website can reach it through the browser.
 - Output of runs is shown as text, never as HTML.
 - Logs may hold secrets that a command prints: they stay on the computer, readable only by the user.
@@ -128,9 +128,9 @@ Runs are kept for ever. Logs are kept 14 days, and each is cut at 50 MB with a l
 
 ## The dashboard
 - **Now:** processor and memory with what is reserved, what runs (time so far and expected, use, who asked, folder), what waits (place, reason, expected start), and the live output of any run.
-- **History:** runs by day, time spent waiting against running, the heaviest and the slowest sorts, how each sort changes over time, and how good the expectations were.
-- **A person can** stop a run, move one to the front, and pause the queue.
-- **Flags:** no output and no processor use for 10 minutes, more than twice the expected time, or more memory than expected. It only flags, and stops nothing.
+- **History** (`/history`) shows runs by day, week or month, the sorts, one sort with its last 50 runs, and expected against real. Its filters are in the address. It asks over the same connection as the first page, and its numbers come from the code of `kirokiu stats`. The service reads the past in pieces of 500 runs and lets everything else go on after about 4 ms of work ([ADR 0024](decisions/0024-the-history-is-read-in-small-pieces.md)).
+- **A person can** stop a run, move one to the front, and pause the queue. Stopping asks the run's own runner, without force, and of a `hold` takes back only the turn. A pause is the file `paused` in kirokiu's folder and holds over a restart; what runs goes on.
+- **Flags:** no output and no processor use for 10 minutes, more than twice the expected time, more memory than expected, or so many more processors that it counts for more (ADR 0019). It only flags, and stops nothing.
 
 ## How it reaches projects
 - **Each developer installs it:** `bun install -g github:unreliable-mirrors/kirokiu`, then `kirokiu setup`.
